@@ -4,6 +4,7 @@
 //
 
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -30,7 +31,12 @@ struct StopAlertLiveActivity: Widget {
                         .lineLimit(1)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    StatusLine(context: context)
+                    VStack(spacing: 8) {
+                        StatusLine(context: context)
+                        if context.state.askingIfBoarded {
+                            AnswerButtons()
+                        }
+                    }
                 }
             } compactLeading: {
                 LineBadge(attributes: context.attributes)
@@ -55,19 +61,43 @@ private struct LockScreenView: View {
     let context: ActivityViewContext<StopAlertAttributes>
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            LineBadge(attributes: context.attributes)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(context.attributes.stopName)
-                    .font(.headline)
-                    .lineLimit(1)
-                StatusLine(context: context)
+        VStack(spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                LineBadge(attributes: context.attributes)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.attributes.stopName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    StatusLine(context: context)
+                }
+                Spacer(minLength: 8)
+                Countdown(context: context)
+                    .font(.title2.weight(.semibold))
+                    .multilineTextAlignment(.trailing)
             }
-            Spacer(minLength: 8)
-            Countdown(context: context)
-                .font(.title2.weight(.semibold))
-                .multilineTextAlignment(.trailing)
+            if context.state.askingIfBoarded {
+                AnswerButtons()
+            }
         }
+    }
+}
+
+/// Replies to "Did you get on?"; handled in the app.
+private struct AnswerButtons: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(intent: AnswerStopAlertIntent(.boarded)) {
+                Label("Got On", systemImage: "checkmark")
+                    .frame(maxWidth: .infinity)
+            }
+            Button(intent: AnswerStopAlertIntent(.stillWaiting)) {
+                Label("Still Waiting", systemImage: "clock")
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .buttonStyle(.bordered)
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
     }
 }
 
@@ -77,7 +107,9 @@ private struct StatusLine: View {
 
     var body: some View {
         Group {
-            if context.state.hasArrived {
+            if context.state.askingIfBoarded {
+                Text("Did you get on?")
+            } else if context.state.hasArrived {
                 Text("Your stop is coming up")
             } else if context.state.busPassed {
                 Text("The bus has passed the stop")
@@ -113,7 +145,10 @@ private struct Countdown: View {
     private var state: StopAlertAttributes.ContentState { context.state }
 
     var body: some View {
-        if state.hasArrived {
+        if state.askingIfBoarded {
+            Image(systemName: "questionmark")
+                .accessibilityLabel("Waiting for your answer")
+        } else if state.hasArrived {
             Image(systemName: "bell.fill")
                 .accessibilityLabel("Arriving")
         } else if state.busPassed {
@@ -168,4 +203,5 @@ private extension Color {
                                      distanceMeters: 600, walkingMinutes: 10)
     StopAlertAttributes.ContentState(eta: .now, updatedAt: .now, hasArrived: true)
     StopAlertAttributes.ContentState(eta: .now, updatedAt: .now, busPassed: true)
+    StopAlertAttributes.ContentState(eta: .now, updatedAt: .now, askingIfBoarded: true, distanceMeters: 30)
 }

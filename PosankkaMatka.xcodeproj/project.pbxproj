@@ -87,6 +87,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				"Route List & Detail View/RouteBadge.swift",
+				"Stop Alert/AnswerStopAlertIntent.swift",
 				"Stop Alert/StopAlertAttributes.swift",
 			);
 			target = D15474E130ACB8D3003B33BD /* PosankkaMatkaWidgetsExtension */;

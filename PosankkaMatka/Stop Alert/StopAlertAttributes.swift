@@ -21,6 +21,9 @@ nonisolated struct StopAlertAttributes: ActivityAttributes, Hashable {
         var hasArrived: Bool = false
         /// The bus reached the stop or left its feed; the session is over.
         var busPassed: Bool = false
+        /// The bus looks gone but the rider is still at the stop; the
+        /// activity asks whether they got on.
+        var askingIfBoarded: Bool = false
         /// Device to stop, straight line; nil without a fix.
         var distanceMeters: Double?
         /// Walk to the stop, with the street detour; nil without a fix.

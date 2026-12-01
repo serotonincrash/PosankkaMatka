@@ -23,12 +23,19 @@ import PosankkaCore
 final class StopAlertManager {
     /// What's persisted across launches.
     struct ActiveAlert: Codable, Equatable {
-        let attributes: StopAlertAttributes
+        /// Can move to the line's next run; the Live Activity keeps the
+        /// attributes it started with, which it only uses for display.
+        var attributes: StopAlertAttributes
         let latitude: Double
         let longitude: Double
         var state: StopAlertAttributes.ContentState
         var sessionStart: Date
         var sent: Set<StopAlertPolicy.Alert> = []
+        /// When the Live Activity asked "Did you get on?".
+        var askedAt: Date?
+        var riderStillWaiting = false
+        /// Seen at riding speed this session: on the bus, getting off here.
+        var hasRidden = false
     }
 
     private(set) var active: ActiveAlert?
@@ -63,6 +70,9 @@ final class StopAlertManager {
     init(client: FoliClient) {
         self.client = client
         UNUserNotificationCenter.current().delegate = notificationPresenter
+        AnswerStopAlertIntent.handler = { [weak self] answer in
+            await self?.answer(answer)
+        }
     }
 
     func isAlerting(stopID: String, trip: TripKey) -> Bool {
@@ -114,6 +124,8 @@ final class StopAlertManager {
 
     /// Reattaches to a persisted session after a relaunch, or cleans up.
     func resume(now: Date = .now) async {
+        // An answer from the Live Activity may have resumed it already.
+        guard active == nil else { return }
         guard let alert = loadPersisted(),
               now.timeIntervalSince(alert.sessionStart) < StopAlertPolicy.maxDuration else {
             await tearDown()
@@ -129,6 +141,61 @@ final class StopAlertManager {
         // A relaunched app must recreate its background session promptly.
         await startSession(alert, freshGeofence: false)
         if let activity { observe(activity) }
+    }
+
+    // MARK: - Answer
+
+    /// The rider's reply from the Live Activity's buttons.
+    func answer(_ answer: StopAlertAnswer) async {
+        // The intent can relaunch the app in the background before any view runs.
+        if active == nil { await resume() }
+        guard var alert = active, alert.askedAt != nil else { return }
+        switch answer {
+        case .boarded:
+            alert.state.askingIfBoarded = false
+            alert.state.busPassed = true
+            await tearDown(finalState: alert.state, lingering: 60)
+        case .stillWaiting:
+            await keepWaiting()
+        }
+    }
+
+    /// Keeps following the bus if the stop feed still has it (it's late),
+    /// otherwise the line's next run.
+    private func keepWaiting(now: Date = .now) async {
+        guard let stopID = active?.attributes.stopID else { return }
+        let arrivals = try? await client.fetchArrivals(for: stopID)
+        guard var alert = active, alert.askedAt != nil else { return }
+        alert.askedAt = nil
+        alert.state.askingIfBoarded = false
+        alert.state.updatedAt = now
+        if let arrivals, arrivals.arrival(for: alert.attributes.trip) == nil {
+            guard let next = arrivals.nextArrival(onLine: alert.attributes.lineRef, after: now) else {
+                await post(
+                    id: "stopAlert.noNextBus",
+                    title: String(localized: "No more \(alert.attributes.lineName) buses due"),
+                    body: String(localized: "None are expected at \(alert.attributes.stopName) soon, so the alert has ended.")
+                )
+                await tearDown()
+                return
+            }
+            alert.attributes = alert.attributes.following(next)
+            alert.state.eta = next.expectedArrivalDate
+            alert.state.nextStopName = nil
+            alert.sent = []
+            alert.riderStillWaiting = false
+            seenInFeed = true
+        } else {
+            // In the feed, or the feed didn't load: either way, wait it out.
+            if let current = arrivals?.arrival(for: alert.attributes.trip) {
+                alert.state.eta = current.expectedArrivalDate
+            }
+            alert.riderStillWaiting = true
+        }
+        feedMisses = 0
+        active = alert
+        persist()
+        await evaluate(now: now)
     }
 
     // MARK: - Session
@@ -178,15 +245,26 @@ final class StopAlertManager {
         alert.state.walkingMinutes = distance.map {
             Int((StopAlertPolicy.walkingTime(forDistance: $0) / 60).rounded(.up))
         }
+        let speed = fix.flatMap { $0.speed >= 0 ? $0.speed : nil }
         let outcome = StopAlertPolicy.evaluate(.init(
             now: now,
             sessionStart: alert.sessionStart,
             busETA: alert.state.eta,
             busMissingFromFeed: feedMisses >= Self.missesToConfirm,
             distance: distance,
-            speed: fix.flatMap { $0.speed >= 0 ? $0.speed : nil },
-            sent: alert.sent
+            speed: speed,
+            sent: alert.sent,
+            askedAt: alert.askedAt,
+            riderStillWaiting: alert.riderStillWaiting,
+            hasRidden: alert.hasRidden
         ))
+        // After evaluating: riding counts from the next update on.
+        if let speed, speed >= StopAlertPolicy.ridingSpeed { alert.hasRidden = true }
+        if outcome.ask {
+            // Quietly: the rider is at the stop and will see it when they look.
+            alert.askedAt = now
+            alert.state.askingIfBoarded = true
+        }
         var notice: UNNotificationContent?
         if let kind = outcome.notify {
             alert.sent.insert(kind)
@@ -199,6 +277,7 @@ final class StopAlertManager {
         if let end = outcome.end {
             alert.state.hasArrived = end == .arrived
             alert.state.busPassed = end == .busPassed
+            alert.state.askingIfBoarded = false
             await tearDown(finalState: alert.state, lingering: end == .arrived ? 5 * 60 : 60)
         } else {
             await pushActivity(alert.state, now: now, alerting: notice)
@@ -318,6 +397,7 @@ final class StopAlertManager {
            lastPushed.state.eta == state.eta,
            lastPushed.state.walkingMinutes == state.walkingMinutes,
            lastPushed.state.nextStopName == state.nextStopName,
+           lastPushed.state.askingIfBoarded == state.askingIfBoarded,
            Self.distanceBucket(lastPushed.state.distanceMeters) == Self.distanceBucket(state.distanceMeters) {
             return
         }
@@ -459,6 +539,15 @@ extension StopAlertAttributes {
             lineRef: trip.lineRef,
             originAimedDepartureTime: trip.originAimedDepartureTime
         )
+    }
+
+    /// The same alert moved to another run of the line.
+    func following(_ arrival: Foli.Arrival) -> StopAlertAttributes {
+        var moved = self
+        moved.vehicleRef = arrival.vehicleRef ?? ""
+        moved.originAimedDepartureTime = arrival.originAimedDepartureTime
+        moved.destinationName = arrival.destinationDisplay
+        return moved
     }
 
     var trip: TripKey {

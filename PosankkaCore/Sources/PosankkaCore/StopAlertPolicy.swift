@@ -32,10 +32,20 @@ public enum StopAlertPolicy {
         /// Device speed in m/s; nil or negative when unknown.
         public var speed: Double?
         public var sent: Set<Alert>
+        /// When the rider was asked whether they got on; nil if not asked.
+        public var askedAt: Date?
+        /// The rider said they're still waiting for this bus, so its ETA
+        /// running out no longer means it passed; only leaving the feed does.
+        public var riderStillWaiting: Bool
+        /// The rider moved at riding speed on an earlier update this session,
+        /// so they're on the bus and the stop is where they get off. Riding
+        /// only now, as the bus leaves, is someone who just boarded there.
+        public var hasRidden: Bool
 
         public init(
             now: Date, sessionStart: Date, busETA: Date?, busMissingFromFeed: Bool = false,
-            distance: Double?, speed: Double?, sent: Set<Alert> = []
+            distance: Double?, speed: Double?, sent: Set<Alert> = [],
+            askedAt: Date? = nil, riderStillWaiting: Bool = false, hasRidden: Bool = false
         ) {
             self.now = now
             self.sessionStart = sessionStart
@@ -44,12 +54,18 @@ public enum StopAlertPolicy {
             self.distance = distance
             self.speed = speed
             self.sent = sent
+            self.askedAt = askedAt
+            self.riderStillWaiting = riderStillWaiting
+            self.hasRidden = hasRidden
         }
     }
 
     public struct Outcome: Equatable, Sendable {
         public var notify: Alert?
         public var end: EndReason?
+        /// The bus looks gone but the rider is still at the stop: ask whether
+        /// they got on rather than guess.
+        public var ask = false
     }
 
     /// Streets aren't straight lines.
@@ -69,6 +85,8 @@ public enum StopAlertPolicy {
     /// The bus counts as gone this long after its ETA.
     public static let passedGrace: TimeInterval = 120
     public static let maxDuration: TimeInterval = 60 * 60
+    /// An unanswered "Did you get on?" ends the session after this.
+    public static let answerTimeout: TimeInterval = 3 * 60
 
     /// Walking time for a straight-line distance.
     public static func walkingTime(forDistance distance: Double) -> TimeInterval {
@@ -79,13 +97,26 @@ public enum StopAlertPolicy {
         if input.now.timeIntervalSince(input.sessionStart) >= maxDuration {
             return Outcome(end: .timedOut)
         }
-        if input.busMissingFromFeed {
+        let riding = (input.speed ?? 0) >= ridingSpeed
+        if let askedAt = input.askedAt {
+            // Moving at bus speed answers it.
+            if riding || input.now.timeIntervalSince(askedAt) >= answerTimeout {
+                return Outcome(end: .busPassed)
+            }
+            return Outcome()
+        }
+        if busLooksGone(input) {
+            // On board, the bus reaching the stop is the rider's arrival,
+            // even if GPS lost their speed on the way in.
+            if input.hasRidden {
+                return Outcome(end: .arrived)
+            }
+            if let distance = input.distance, distance <= atStopRadius, !riding {
+                return Outcome(ask: true)
+            }
             return Outcome(end: .busPassed)
         }
-        if let eta = input.busETA, input.now.timeIntervalSince(eta) > passedGrace {
-            return Outcome(end: .busPassed)
-        }
-        if let distance = input.distance, (input.speed ?? 0) >= ridingSpeed {
+        if let distance = input.distance, riding {
             // Riding: the stop's arrival time doesn't matter, only being close.
             if distance <= nextStopRadius, !input.sent.contains(.stopIsNext) {
                 return Outcome(notify: .stopIsNext, end: .arrived)
@@ -106,5 +137,11 @@ public enum StopAlertPolicy {
             return Outcome(notify: .busArriving)
         }
         return Outcome()
+    }
+
+    private static func busLooksGone(_ input: Input) -> Bool {
+        if input.busMissingFromFeed { return true }
+        guard !input.riderStillWaiting, let eta = input.busETA else { return false }
+        return input.now.timeIntervalSince(eta) > passedGrace
     }
 }
