@@ -40,7 +40,7 @@ private func bus(
 
 @Test func journeyPrependsPassedStopsFromMatchedDirection() {
     let journey = VehicleJourney(
-        vehicle: bus(next: "C", onward: ["D", "E"], percentage: 40, delay: "PT120S"),
+        vehicle: bus(next: "B", onward: ["C", "D", "E"], percentage: 40, delay: "PT120S"),
         direction: direction(0, ["A", "B", "C", "D", "E"])
     )
     #expect(journey.calls.map(\.stopID) == ["A", "B", "C", "D", "E"])
@@ -51,8 +51,17 @@ private func bus(
     #expect(journey.delay == 120)
     #expect(journey.destinationName == "Terminus")
     #expect(journey.calls[0].expectedArrival == nil)
-    #expect(journey.calls[2].expectedArrival == Date(timeIntervalSince1970: 100))
+    #expect(journey.calls[2].expectedArrival == Date(timeIntervalSince1970: 200))
     #expect(journey.calls[0].name == "Stop A")
+}
+
+@Test func movingBusHasPassedTheFeedsNextStop() {
+    // Föli's `next…` is the stop last served unless the bus is at it.
+    let journey = VehicleJourney(vehicle: bus(next: "B", onward: ["C", "D"], percentage: 30), direction: nil)
+    #expect(journey.calls.map(\.stopID) == ["C", "D"])
+    #expect(journey.calls.map(\.state) == [.current(progress: 0.3), .upcoming])
+    let atB = VehicleJourney(vehicle: bus(next: "B", onward: ["C", "D"], atStop: true), direction: nil)
+    #expect(atB.calls.map(\.stopID) == ["B", "C", "D"])
 }
 
 @Test func journeyAtStopIsFullProgress() {
@@ -62,7 +71,7 @@ private func bus(
 
 @Test func journeyWithoutMatchStartsAtNextStop() {
     let journey = VehicleJourney(
-        vehicle: bus(next: "X", onward: ["Y", "Z"]),
+        vehicle: bus(next: "W", onward: ["X", "Y", "Z"]),
         direction: direction(0, ["A", "B", "C"]),
         stops: ["Y": stop("Y", lat: 1, lon: 1)]
     )
@@ -83,7 +92,7 @@ private func bus(
 }
 
 @Test func journeyAlignsLoopAtTheOccurrenceFollowedByOnwardStops() {
-    let journey = VehicleJourney(vehicle: bus(next: "A", onward: ["C"]), direction: direction(0, ["A", "B", "A", "C"]))
+    let journey = VehicleJourney(vehicle: bus(next: "A", onward: ["C"], atStop: true), direction: direction(0, ["A", "B", "A", "C"]))
     #expect(journey.calls.map(\.stopID) == ["A", "B", "A", "C"])
     #expect(journey.nextStopIndex == 2)
 }
@@ -97,22 +106,22 @@ private func bus(
 @Test func directionMatchingIgnoresDirectionRef() {
     let outbound = direction(0, ["A", "B", "C", "D"])
     let inbound = direction(1, ["D", "C", "B", "A"])
-    #expect([outbound, inbound].bestMatch(for: bus(next: "C", onward: ["B", "A"]))?.id == 1)
-    #expect([outbound, inbound].bestMatch(for: bus(next: "B", onward: ["C", "D"]))?.id == 0)
+    #expect([outbound, inbound].bestMatch(for: bus(next: "D", onward: ["C", "B", "A"]))?.id == 1)
+    #expect([outbound, inbound].bestMatch(for: bus(next: "A", onward: ["B", "C", "D"]))?.id == 0)
     #expect([outbound, inbound].bestMatch(for: bus(next: "Q", onward: ["R"])) == nil)
 }
 
 @Test func directionMatchingToleratesAFewVariantStops() {
     let full = direction(0, (1...10).map(String.init))
     // One of the five upcoming stops is missing from the representative trip.
-    #expect([full].bestMatch(for: bus(next: "6", onward: ["7", "X", "9", "10"]))?.id == 0)
-    #expect([full].bestMatch(for: bus(next: "6", onward: ["X", "Y", "9", "10"])) == nil)
+    #expect([full].bestMatch(for: bus(next: "5", onward: ["6", "7", "X", "9", "10"]))?.id == 0)
+    #expect([full].bestMatch(for: bus(next: "5", onward: ["6", "X", "Y", "9", "10"])) == nil)
 }
 
 // MARK: - Path
 
 @Test func journeyPathFallsBackToCallCoordinates() {
-    let journey = VehicleJourney(vehicle: bus(next: "B", onward: ["C"]), direction: direction(0, ["A", "B", "C"]))
+    let journey = VehicleJourney(vehicle: bus(next: "A", onward: ["B", "C"]), direction: direction(0, ["A", "B", "C"]))
     #expect(journey.path == [0, 1, 2].map { Foli.Coordinate(latitude: 0, longitude: Double($0)) })
     let split = journey.splitPath(at: Foli.Coordinate(latitude: 0.1, longitude: 0.5))
     #expect(split.travelled == [Foli.Coordinate(latitude: 0, longitude: 0), Foli.Coordinate(latitude: 0, longitude: 0.5)])

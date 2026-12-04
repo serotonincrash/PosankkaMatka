@@ -36,11 +36,23 @@ private func vehicle(_ ref: String, line: String, lat: Double, lon: Double) -> F
     var tracker = VehicleTracker(scope: .line("15"), interval: 10)
     let t0 = Date(timeIntervalSince1970: 0)
     tracker.update(with: [vehicle("a", line: "15", lat: 0, lon: 0), vehicle("b", line: "7", lat: 0, lon: 0)], at: t0)
-    tracker.update(with: [vehicle("a", line: "15", lat: 1, lon: 2)], at: t0)
+    tracker.update(with: [vehicle("a", line: "15", lat: 0.001, lon: 0.002)], at: t0)
 
     #expect(tracker.positions(at: t0).map(\.id) == ["a"])
     let mid = tracker.positions(at: t0.addingTimeInterval(5))[0].coordinate
-    #expect(mid == Foli.Coordinate(latitude: 0.5, longitude: 1))
+    #expect(abs(mid.latitude - 0.0005) < 1e-9 && abs(mid.longitude - 0.001) < 1e-9)
     let late = tracker.positions(at: t0.addingTimeInterval(60))[0].coordinate
-    #expect(late == Foli.Coordinate(latitude: 1, longitude: 2))
+    #expect(late == Foli.Coordinate(latitude: 0.001, longitude: 0.002))
+}
+
+@Test func trackerJumpsAfterAGapOrALongMove() {
+    var tracker = VehicleTracker(scope: .line("15"), interval: 5)
+    let t0 = Date(timeIntervalSince1970: 0)
+    tracker.update(with: [vehicle("a", line: "15", lat: 0, lon: 0)], at: t0)
+    // ~1.1 km in one poll: too far to have driven, so no glide.
+    tracker.update(with: [vehicle("a", line: "15", lat: 0.01, lon: 0)], at: t0.addingTimeInterval(5))
+    #expect(tracker.positions(at: t0.addingTimeInterval(5))[0].coordinate.latitude == 0.01)
+    // Close by, but after a minute away: also no glide.
+    tracker.update(with: [vehicle("a", line: "15", lat: 0.0101, lon: 0)], at: t0.addingTimeInterval(65))
+    #expect(tracker.positions(at: t0.addingTimeInterval(65))[0].coordinate.latitude == 0.0101)
 }

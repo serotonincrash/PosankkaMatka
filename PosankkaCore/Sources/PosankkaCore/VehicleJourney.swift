@@ -107,11 +107,15 @@ public struct VehicleJourney: Sendable {
         path.split(at: coordinate, searchingFrom: pathSearchStart)
     }
 
-    /// The next stop and the onward calls as one list. `onwardCalls` leaves out
-    /// the next stop, which the feed gives only in the `next…` fields.
+    /// The stops still ahead, the first being the one the bus is at or
+    /// heading for. Despite the name, Föli's `next…` fields are the stop the
+    /// bus is at or last served (verified 2026-12-03: every moving bus's
+    /// `next…` time was already past, and it was falling behind on GPS), so
+    /// they count only while the bus is at that stop. Otherwise `onwardCalls`
+    /// starts at the real next stop, and `segmentProgress` runs towards it.
     static func aheadCalls(of vehicle: Foli.VehicleLocation) -> [Foli.VehicleLocation.StopCall] {
         var onward = vehicle.onwardCalls ?? []
-        guard let ref = vehicle.nextStopPointRef else { return onward }
+        guard vehicle.vehicleAtStop == true, let ref = vehicle.nextStopPointRef else { return onward }
         if onward.first?.stopPointRef == ref { onward.removeFirst() }
         let next = Foli.VehicleLocation.StopCall(
             stopPointRef: ref,

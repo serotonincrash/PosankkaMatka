@@ -42,6 +42,9 @@ public struct VehicleTracker: Sendable {
 
     public let scope: Scope
     public let interval: TimeInterval
+    /// Further than a bus covers in one poll: after a gap (bad network, the
+    /// app in the background), it jumps there instead of crawling across.
+    static let maxGlideMeters: Double = 250
     /// How long a vehicle missing from the feed stays drawn. Feed dropouts are
     /// brief; vehicles that leave the scope are dropped at once.
     public let grace: TimeInterval
@@ -69,7 +72,13 @@ public struct VehicleTracker: Sendable {
                 continue
             }
             guard matches(vehicle) else { continue }
-            next[vehicle.id] = Sample(vehicle: vehicle, from: samples[vehicle.id]?.to, to: to, fetchedAt: date, lastSeen: date)
+            let previous = samples[vehicle.id]
+            // Glide only from a recent sample nearby; otherwise appear at `to`.
+            let from = previous.flatMap { previous in
+                date.timeIntervalSince(previous.fetchedAt) <= interval * 2
+                    && previous.to.distance(to: to) <= Self.maxGlideMeters ? previous.to : nil
+            }
+            next[vehicle.id] = Sample(vehicle: vehicle, from: from, to: to, fetchedAt: date, lastSeen: date)
         }
         for (id, sample) in samples where next[id] == nil && !reported.contains(id) {
             if date.timeIntervalSince(sample.lastSeen) < grace, !Self.isAtTerminus(sample.vehicle) {
@@ -116,7 +125,8 @@ public struct VehicleTracker: Sendable {
         case .line(let lineRef):
             vehicle.lineRef == lineRef
         case .stop(let stopId):
-            vehicle.nextStopPointRef == stopId
+            // `next…` is the last stop served unless the bus is at it.
+            (vehicle.vehicleAtStop == true && vehicle.nextStopPointRef == stopId)
                 || vehicle.onwardCalls?.contains { $0.stopPointRef == stopId } == true
         case .trip(let key):
             vehicle.vehicleRef == key.vehicleRef
