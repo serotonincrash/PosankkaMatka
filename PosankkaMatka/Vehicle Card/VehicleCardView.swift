@@ -342,10 +342,19 @@ private struct VehicleCardContent: View {
             stopName: call.name
         )
         let next = journey.nextStopIndex.map { journey.calls[$0].name }
+        // The bus's next stop through to this one, for naming the next stop
+        // from the rider's location once the card is closed.
+        let ahead = journey.nextStopIndex.flatMap { start in
+            start <= call.id ? journey.calls[start...call.id] : nil
+        } ?? []
+        let ride = RideProgress(stops: ahead.compactMap { call in
+            call.coordinate.map { RideProgress.Stop(name: call.name, coordinate: $0) }
+        })
         await model.stopAlert.setAlert(
             attributes,
             at: CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude),
-            state: .init(eta: eta, updatedAt: .now, nextStopName: next)
+            state: .init(eta: eta, updatedAt: .now, nextStopName: next),
+            ride: ride
         )
     }
 }

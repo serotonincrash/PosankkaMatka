@@ -24,6 +24,9 @@ nonisolated struct StopAlertAttributes: ActivityAttributes, Hashable {
         /// The bus looks gone but the rider is still at the stop; the
         /// activity asks whether they got on.
         var askingIfBoarded: Bool = false
+        /// Seen at riding speed: on the bus, so the next stop matters more
+        /// than the distance.
+        var isRiding: Bool = false
         /// Device to stop, straight line; nil without a fix.
         var distanceMeters: Double?
         /// Walk to the stop, with the street detour; nil without a fix.
@@ -33,9 +36,14 @@ nonisolated struct StopAlertAttributes: ActivityAttributes, Hashable {
         /// unrefreshed for a while.
         var estimateExpiry: Date { updatedAt.addingTimeInterval(600) }
 
-        /// At the ETA too, so the widget re-renders and swaps the finished
-        /// countdown for "Now".
-        var staleDate: Date { min(eta, estimateExpiry) }
+        /// The last minute reads "Now", as in the app (`ETADisplay`): a bus
+        /// held up near the stop keeps sliding its ETA forward, so a seconds
+        /// countdown there just loops.
+        var nowFrom: Date { eta.addingTimeInterval(-60) }
+
+        /// At `nowFrom` too, so the widget re-renders and swaps the countdown
+        /// for "Now".
+        var staleDate: Date { min(nowFrom, estimateExpiry) }
     }
 
     /// Published line name, e.g. "15".

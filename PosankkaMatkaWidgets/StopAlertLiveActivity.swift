@@ -28,11 +28,13 @@ struct StopAlertLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.center) {
                     Text(context.attributes.stopName)
                         .font(.headline)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 8) {
                         StatusLine(context: context)
+                            .multilineTextAlignment(.center)
                         if context.state.askingIfBoarded {
                             AnswerButtons()
                         }
@@ -65,9 +67,10 @@ private struct LockScreenView: View {
             HStack(alignment: .center, spacing: 12) {
                 LineBadge(attributes: context.attributes)
                 VStack(alignment: .leading, spacing: 2) {
+                    // Long names like "Yliopisto (TYKS U-sairaala)" don't fit on one line.
                     Text(context.attributes.stopName)
                         .font(.headline)
-                        .lineLimit(1)
+                        .lineLimit(2)
                     StatusLine(context: context)
                 }
                 Spacer(minLength: 8)
@@ -115,6 +118,8 @@ private struct StatusLine: View {
                 Text("The bus has passed the stop")
             } else if context.isStale, Date.now >= context.state.estimateExpiry {
                 Text("Last updated \(context.state.updatedAt, style: .time)")
+            } else if context.state.isRiding, let next = context.state.nextStopName {
+                Text("Next: \(next)")
             } else if let distance = distanceText {
                 distance
             } else if let next = context.state.nextStopName {
@@ -123,7 +128,8 @@ private struct StatusLine: View {
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
-        .lineLimit(1)
+        // "Next: Yliopisto (TYKS U-sairaala)" doesn't fit on one line.
+        .lineLimit(2)
         .minimumScaleFactor(0.8)
     }
 
@@ -154,14 +160,30 @@ private struct Countdown: View {
         } else if state.busPassed {
             Image(systemName: "checkmark")
                 .accessibilityLabel("Passed")
-        } else if context.isStale, Date.now >= state.eta {
-            // The staleDate includes the ETA, so this re-renders when the timer runs out.
+        } else if state.updatedAt >= state.nowFrom || (context.isStale && Date.now >= state.nowFrom) {
+            // Pushed inside the last minute, or the staleDate re-render at it.
             Text("Now")
         } else {
-            // A range can't run backwards.
-            Text(timerInterval: min(state.updatedAt, state.eta)...state.eta, countsDown: true)
+            // A live timer claims far more width than its digits on device,
+            // squeezing the stop name, so a placeholder of the widest value
+            // it will show sets the width instead.
+            Text(verbatim: placeholder)
                 .monospacedDigit()
+                .hidden()
+                .overlay(alignment: .trailing) {
+                    // A range can't run backwards.
+                    Text(timerInterval: min(state.updatedAt, state.eta)...state.eta, countsDown: true)
+                        .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                }
         }
+    }
+
+    /// The countdown's starting value, at its widest.
+    private var placeholder: String {
+        let seconds = state.eta.timeIntervalSince(min(state.updatedAt, state.eta))
+        if seconds >= 3600 { return "0:00:00" }
+        return seconds >= 600 ? "00:00" : "0:00"
     }
 }
 
@@ -201,6 +223,9 @@ private extension Color {
     StopAlertAttributes.ContentState(eta: .now.addingTimeInterval(420), updatedAt: .now,
                                      nextStopName: "Puolalanmäki",
                                      distanceMeters: 600, walkingMinutes: 10)
+    StopAlertAttributes.ContentState(eta: .now.addingTimeInterval(300), updatedAt: .now,
+                                     nextStopName: "Yliopisto (TYKS U-sairaala)", isRiding: true,
+                                     distanceMeters: 1800, walkingMinutes: 25)
     StopAlertAttributes.ContentState(eta: .now, updatedAt: .now, hasArrived: true)
     StopAlertAttributes.ContentState(eta: .now, updatedAt: .now, busPassed: true)
     StopAlertAttributes.ContentState(eta: .now, updatedAt: .now, askingIfBoarded: true, distanceMeters: 30)

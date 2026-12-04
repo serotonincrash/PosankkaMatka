@@ -36,15 +36,22 @@ final class StopAlertManager {
         var riderStillWaiting = false
         /// Seen at riding speed this session: on the bus, getting off here.
         var hasRidden = false
+        /// Stops up to this one, to name the next from the rider's location.
+        var ride: RideProgress?
     }
 
     private(set) var active: ActiveAlert?
 
-    private static let pollInterval: Duration = .seconds(30)
+    /// ~10 KB a fetch; stops come quickly on some stretches.
+    private static let pollInterval: Duration = .seconds(15)
+    /// The vehicle card refreshes "Next" every few seconds while it's on
+    /// screen; past this, the rider's own location names it, if riding.
+    private static let nextStopMaxAge: TimeInterval = 20
     /// A fix older than this says nothing about where the rider is now.
     private static let fixMaxAge: TimeInterval = 120
-    /// Consecutive misses before the trip counts as gone from the stop feed.
-    private static let missesToConfirm = 2
+    /// Consecutive misses before the trip counts as gone from the stop feed:
+    /// about a minute, so one patchy fetch doesn't end the alert.
+    private static let missesToConfirm = 4
     /// Whatever is due this soon after setting the alert is on the rider's
     /// screen already; it's marked sent without a notification.
     private static let setupGrace: TimeInterval = 15
@@ -64,6 +71,7 @@ final class StopAlertManager {
     @ObservationIgnored private var activityTask: Task<Void, Never>?
     @ObservationIgnored private var lastFix: CLLocation?
     @ObservationIgnored private var seenInFeed = false
+    @ObservationIgnored private var nextStopUpdatedAt: Date?
     @ObservationIgnored private var feedMisses = 0
     @ObservationIgnored private var lastPushed: (state: StopAlertAttributes.ContentState, at: Date)?
 
@@ -87,7 +95,8 @@ final class StopAlertManager {
     func setAlert(
         _ attributes: StopAlertAttributes,
         at coordinate: CLLocationCoordinate2D,
-        state: StopAlertAttributes.ContentState
+        state: StopAlertAttributes.ContentState,
+        ride: RideProgress? = nil
     ) async {
         await tearDown()
         let alert = ActiveAlert(
@@ -95,7 +104,8 @@ final class StopAlertManager {
             latitude: coordinate.latitude,
             longitude: coordinate.longitude,
             state: state,
-            sessionStart: .now
+            sessionStart: .now,
+            ride: ride
         )
         active = alert
         persist()
@@ -107,12 +117,13 @@ final class StopAlertManager {
     }
 
     /// Feeds the vehicle card's estimate while it's on screen; fresher than
-    /// the 30 s stop-feed poll.
+    /// the 15 s stop-feed poll.
     func update(eta: Date, nextStopName: String?, at now: Date = .now) async {
         guard var alert = active, !alert.state.hasArrived else { return }
         alert.state.eta = eta
         alert.state.updatedAt = now
         alert.state.nextStopName = nextStopName
+        nextStopUpdatedAt = now
         active = alert
         await evaluate()
     }
@@ -260,6 +271,22 @@ final class StopAlertManager {
         ))
         // After evaluating: riding counts from the next update on.
         if let speed, speed >= StopAlertPolicy.ridingSpeed { alert.hasRidden = true }
+        alert.state.isRiding = alert.hasRidden
+        if alert.hasRidden, let fix {
+            alert.ride?.advance(to: Foli.Coordinate(
+                latitude: fix.coordinate.latitude,
+                longitude: fix.coordinate.longitude
+            ))
+        }
+        // The stop feed has no next stop. On the bus, the rider's own location
+        // moves on the moment they pass a stop; the vehicle feed lags by a
+        // poll or two. Otherwise the card's while it's fresh, else none
+        // rather than a stale one.
+        if alert.hasRidden, let next = alert.ride?.nextStop {
+            alert.state.nextStopName = next.name
+        } else if nextStopUpdatedAt.map({ now.timeIntervalSince($0) > Self.nextStopMaxAge }) ?? true {
+            alert.state.nextStopName = nil
+        }
         if outcome.ask {
             // Quietly: the rider is at the stop and will see it when they look.
             alert.askedAt = now
@@ -397,6 +424,7 @@ final class StopAlertManager {
            lastPushed.state.eta == state.eta,
            lastPushed.state.walkingMinutes == state.walkingMinutes,
            lastPushed.state.nextStopName == state.nextStopName,
+           lastPushed.state.isRiding == state.isRiding,
            lastPushed.state.askingIfBoarded == state.askingIfBoarded,
            Self.distanceBucket(lastPushed.state.distanceMeters) == Self.distanceBucket(state.distanceMeters) {
             return
@@ -446,6 +474,7 @@ final class StopAlertManager {
         pollTask = nil
         lastFix = nil
         lastPushed = nil
+        nextStopUpdatedAt = nil
         active = nil
         persist()
 
