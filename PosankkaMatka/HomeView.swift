@@ -32,6 +32,8 @@ struct HomeView: View {
     @State private var lastMarkerRegion: MKCoordinateRegion?
     /// Read here only outside `body`, so detent drags don't re-render the map.
     @State private var sheetModel = SheetModel()
+    /// The screen's bottom safe area, which the map ignores.
+    @State private var bottomSafeArea: CGFloat = 0
     /// Bus framing bookkeeping; a plain class so per-tick writes don't re-render.
     @State private var busFraming = BusFraming()
     @Environment(\.scenePhase) private var scenePhase
@@ -59,6 +61,8 @@ struct HomeView: View {
                     lineRoutes: model.routesByLine,
                     selectedVehicleRef: model.selection.vehicle?.vehicleRef
                 )
+                // Fixed, so the map never re-lays out as the sheets move.
+                .safeAreaPadding(.bottom, mapBottomInset)
                 .ignoresSafeArea(edges: .bottom)
                 // Everything on the map is reachable through the sheets.
                 .accessibilityHidden(true)
@@ -114,6 +118,12 @@ struct HomeView: View {
             )
         }
         .mapScope(mapScope)
+        .background {
+            // Not the keyboard's: searching would move the map's safe area.
+            Color.clear
+                .ignoresSafeArea(.keyboard)
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }
+        }
         .task {
             await model.loadStopsAndRoutes()
             // After stops (the first region's markers need them), but not
@@ -348,10 +358,17 @@ struct HomeView: View {
         withAnimation(reduceMotion ? nil : .default) { camera = .region(framed) }
     }
 
-    /// Approximate map fraction visible above the sheet. `.large` uses
-    /// medium's: fitting its sliver would zoom out ~4×.
+    /// Ends the map's safe area at a peek sheet, keeping MapKit's logo and
+    /// Legal link visible just above it.
+    private var mapBottomInset: CGFloat {
+        SheetModel.peekHeight + bottomSafeArea
+    }
+
+    /// Approximate fraction of the map's safe area visible above the sheet.
+    /// The safe area already ends at a peek sheet. `.large` uses medium's:
+    /// fitting its sliver would zoom out ~4×.
     private func visibleFraction(for detent: PresentationDetent) -> CGFloat {
-        detent == SheetModel.peek ? 0.85 : 0.5
+        detent == SheetModel.peek ? 1 : 0.6
     }
 
     // MARK: - Helpers

@@ -14,7 +14,8 @@ import PosankkaCore
 @MainActor
 @Observable
 final class SheetModel {
-    static let peek = PresentationDetent.height(110)
+    static let peekHeight: CGFloat = 110
+    static let peek = PresentationDetent.height(peekHeight)
     var listDetent: PresentationDetent = .medium
     var cardDetent: PresentationDetent = .medium
     /// Set before a programmatic `cardDetent` change whose writer frames the
