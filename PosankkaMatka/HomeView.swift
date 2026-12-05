@@ -46,6 +46,7 @@ struct HomeView: View {
             TimelineView(.periodic(from: .now, by: 0.5)) { context in
                 let tracked = model.journey(at: context.date)
                 let vehicleOnTop = model.selection.vehicle != nil
+                let vehicles = model.vehicles.displayVehicles(at: context.date)
                 MapView(
                     camera: $camera,
                     selection: mapSelection,
@@ -57,9 +58,10 @@ struct HomeView: View {
                     isZoomedIn: isZoomedIn,
                     hidesViewportStops: model.selection.route != nil || vehicleOnTop,
                     journey: tracked.map(journeyOverlay),
-                    vehicles: model.vehicles.displayVehicles(at: context.date),
+                    vehicles: vehicles,
                     lineRoutes: model.routesByLine,
-                    selectedVehicleRef: model.selection.vehicle?.vehicleRef
+                    selectedVehicleRef: model.selection.vehicle?.vehicleRef,
+                    offTripVehicleRefs: Set(vehicles.filter { model.isOffTrip($0.vehicle) }.map(\.id))
                 )
                 // Fixed, so the map never re-lays out as the sheets move.
                 .safeAreaPadding(.bottom, mapBottomInset)
@@ -144,7 +146,10 @@ struct HomeView: View {
     private func journeyOverlay(
         _ tracked: (journey: VehicleJourney, position: VehicleTracker.Position, lastSeen: Date?)
     ) -> JourneyOverlay {
-        let split = tracked.journey.splitPath(at: tracked.position.coordinate)
+        // Off its trip, the bus's position says nothing about progress.
+        let split = model.isOffTrip(tracked.position.vehicle)
+            ? (travelled: [], remaining: tracked.journey.path)
+            : tracked.journey.splitPath(at: tracked.position.coordinate)
         return JourneyOverlay(
             travelled: split.travelled,
             remaining: split.remaining,

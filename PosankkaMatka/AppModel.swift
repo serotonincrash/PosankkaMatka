@@ -83,6 +83,13 @@ final class AppModel {
         return stopIndex.byID
     }
 
+    /// A bus signed in to a trip it isn't driving; its trip's times and
+    /// progress are meaningless. Changes per poll.
+    func isOffTrip(_ vehicle: Foli.VehicleLocation) -> Bool {
+        let stops = stopsByID
+        return vehicles.isOffTrip(vehicle) { stops[$0]?.location }
+    }
+
     // MARK: - Tracked vehicle
 
     /// The vehicle card's trip status; nil unless a vehicle card is on top.

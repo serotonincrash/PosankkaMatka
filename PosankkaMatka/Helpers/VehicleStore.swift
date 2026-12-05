@@ -27,6 +27,8 @@ final class VehicleStore {
 
     private let client: FoliClient
     private var tracker: VehicleTracker?
+    /// Fed every poll, whatever the scope, so a newly opened card can judge at once.
+    private var offTrip = OffTripWatch()
     private var pollTask: Task<Void, Never>?
 
     init(client: FoliClient) {
@@ -63,6 +65,11 @@ final class VehicleStore {
         tracker?.tripStatus(at: date)
     }
 
+    /// See `OffTripWatch`.
+    func isOffTrip(_ vehicle: Foli.VehicleLocation, stops: (Foli.Stop.ID) -> Foli.Coordinate?) -> Bool {
+        offTrip.isOffTrip(vehicle, at: .now, stops: stops)
+    }
+
     private func poll() async {
         while !Task.isCancelled {
             if !isPaused {
@@ -73,6 +80,7 @@ final class VehicleStore {
                     latestVehicles = fetched
                     latestFetchedAt = now
                     tracker?.update(with: fetched, at: now)
+                    offTrip.update(with: fetched, at: now)
                     lastError = nil
                 } catch is CancellationError {
                     return

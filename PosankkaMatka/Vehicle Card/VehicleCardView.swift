@@ -56,6 +56,14 @@ private struct VehicleCardContent: View {
         }
     }
 
+    /// See `AppModel.isOffTrip`: the rail's progress and times don't hold.
+    private var isOffTrip: Bool {
+        switch model.tripStatus(at: now) {
+        case .live(let position), .stale(let position, _): model.isOffTrip(position.vehicle)
+        default: false
+        }
+    }
+
     private var route: Foli.Route? { model.route(forLine: key.lineRef) }
     private var routeColor: Color { route?.color ?? .accentColor }
 
@@ -162,7 +170,8 @@ private struct VehicleCardContent: View {
 
     private func row(_ call: VehicleJourney.Call, slice: RailSlice, journey: VehicleJourney) -> some View {
         let isAlerting = model.stopAlert.isAlerting(stopID: call.stopID, trip: journey.trip)
-        let isAhead = call.state != .passed && ending == nil
+        // Off trip, the rail keeps its stops but drops times and alerts.
+        let isAhead = call.state != .passed && ending == nil && !isOffTrip
         return Button {
             if let stop = model.stop(withID: call.stopID) { model.selectStop(stop) }
         } label: {
@@ -218,7 +227,7 @@ private struct VehicleCardContent: View {
         var parts = [String(localized: "Stop ID \(call.stopID), \(call.name)")]
         if call.state == .passed || ending != nil {
             parts.append(String(localized: "Passed"))
-        } else if let eta = call.estimatedArrival(delay: journey.delay) {
+        } else if !isOffTrip, let eta = call.estimatedArrival(delay: journey.delay) {
             let time = ETADisplay(arrival: eta, now: now).spoken
             if case .current = call.state {
                 parts.append(String(localized: "Next stop, \(time)"))
@@ -245,9 +254,17 @@ private struct VehicleCardContent: View {
                     Text(destination).font(.headline).lineLimit(1)
                 }
             }
-            let farBehind = isFarBehind(journey)
-            if ending == nil, farBehind || lastSeen != nil {
+            let offTrip = isOffTrip
+            // Off trip says more than far behind, which it usually also is.
+            let farBehind = !offTrip && isFarBehind(journey)
+            if ending == nil, offTrip || farBehind || lastSeen != nil {
                 HStack(spacing: 4) {
+                    if offTrip {
+                        Label("Not following its route", systemImage: "exclamationmark.triangle.fill")
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel("Not following its route, arrival times unavailable")
+                    }
                     if farBehind {
                         Label("Far behind schedule", systemImage: "exclamationmark.triangle.fill")
                             .labelStyle(.titleAndIcon)
@@ -255,7 +272,7 @@ private struct VehicleCardContent: View {
                             // The parked bus shows on the map; say it for VoiceOver.
                             .accessibilityLabel("Far behind schedule, may not be in service")
                     }
-                    if farBehind, lastSeen != nil {
+                    if offTrip || farBehind, lastSeen != nil {
                         Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
                     }
                     if let lastSeen {
@@ -321,7 +338,7 @@ private struct VehicleCardContent: View {
 
     /// The alerting stop's estimate; changes per poll, not per frame.
     private func alertEstimate(in journey: VehicleJourney?) -> AlertEstimate? {
-        guard let journey, let attributes = model.stopAlert.active?.attributes,
+        guard !isOffTrip, let journey, let attributes = model.stopAlert.active?.attributes,
               attributes.trip == journey.trip,
               let call = journey.calls.first(where: { $0.stopID == attributes.stopID && $0.state != .passed }),
               let eta = call.estimatedArrival(delay: journey.delay) else { return nil }

@@ -45,6 +45,8 @@ struct MapView: View {
     /// Route per line number (`lineRef` == short name), for pin colors.
     let lineRoutes: [String: Foli.Route]
     let selectedVehicleRef: String?
+    /// Buses not driving their trip (see `AppModel.isOffTrip`); drawn faded.
+    let offTripVehicleRefs: Set<String>
 
     /// Camera distance bounds in meters.
     private static let minimumDistance: Double = 500
@@ -125,7 +127,8 @@ struct MapView: View {
             Annotation(displayed.vehicle.publishedLineName,
                        coordinate: displayed.coordinate.toCLCoordinate(),
                        anchor: .center) {
-                vehiclePin(for: displayed.vehicle, isSelected: displayed.id == selectedVehicleRef)
+                vehiclePin(for: displayed.vehicle, isSelected: displayed.id == selectedVehicleRef,
+                           isOffTrip: offTripVehicleRefs.contains(displayed.id))
             }
             .annotationTitles(.hidden)
             .tag(MapItem.vehicle(displayed.id))
@@ -201,7 +204,7 @@ struct MapView: View {
     private var puckFont: Font { .caption2.weight(.bold).monospaced() }
 
     /// Same idiom as `RouteBadge`.
-    private func vehiclePin(for vehicle: Foli.VehicleLocation, isSelected: Bool) -> some View {
+    private func vehiclePin(for vehicle: Foli.VehicleLocation, isSelected: Bool, isOffTrip: Bool) -> some View {
         let route = lineRoutes[vehicle.lineRef]
         return ZStack {
             Text("000")
@@ -217,11 +220,13 @@ struct MapView: View {
         .overlay(Capsule().stroke(.white, lineWidth: isSelected ? 3 : 1.5))
         .shadow(radius: isSelected ? 4 : 2)
         .scaleEffect(isSelected ? 1.4 : 1)
+        .opacity(isOffTrip ? 0.45 : 1)
         // The capsule is ~20 pt tall; pad the tap target to 44.
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(vehicleLabel(vehicle))
+        .accessibilityValue(isOffTrip ? String(localized: "Not following its route") : "")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 

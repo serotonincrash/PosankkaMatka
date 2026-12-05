@@ -111,7 +111,7 @@ struct StopView: View {
             Button {
                 model.selectVehicle(trip)
             } label: {
-                arrivalContent(arrival, showsChevron: true)
+                arrivalContent(arrival, showsChevron: true, isOffTrip: isOffTrip(trip))
             }
             .tint(.primary)
             .accessibilityHint("Tracks this bus live")
@@ -125,7 +125,7 @@ struct StopView: View {
             let reason = start <= .now
                 ? Text("No live position for this bus")
                 : Text("Available when the trip starts at \(start, format: .dateTime.hour().minute())")
-            arrivalContent(arrival, showsChevron: false)
+            arrivalContent(arrival, showsChevron: false, isOffTrip: false)
                 .accessibilityHint(reason)
                 .contextMenu {
                     Button {} label: {
@@ -138,7 +138,12 @@ struct StopView: View {
         }
     }
 
-    private func arrivalContent(_ arrival: Foli.Arrival, showsChevron: Bool) -> some View {
+    /// Whether the bus serving a row isn't driving its trip, so its time is meaningless.
+    private func isOffTrip(_ trip: TripKey) -> Bool {
+        model.vehicles.latestVehicles.first { $0.vehicleRef == trip.vehicleRef }.map(model.isOffTrip) ?? false
+    }
+
+    private func arrivalContent(_ arrival: Foli.Arrival, showsChevron: Bool, isOffTrip: Bool) -> some View {
         // Stacked at accessibility sizes.
         Group {
             if dynamicTypeSize.isAccessibilitySize {
@@ -146,7 +151,7 @@ struct StopView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         lineBadge(for: arrival)
                         Text(arrival.destinationDisplay)
-                        countdown(for: arrival)
+                        countdown(for: arrival, isOffTrip: isOffTrip)
                     }
                     if showsChevron {
                         Spacer()
@@ -158,7 +163,7 @@ struct StopView: View {
                     lineBadge(for: arrival)
                     Text(arrival.destinationDisplay)
                     Spacer()
-                    countdown(for: arrival)
+                    countdown(for: arrival, isOffTrip: isOffTrip)
                     if showsChevron { chevron }
                 }
             }
@@ -166,7 +171,9 @@ struct StopView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             String(localized: "Line \(arrival.lineRef) to \(arrival.destinationDisplay)")
-                + ", " + ETADisplay(arrival: arrival.expectedDepartureDate, now: .now).spoken
+                + ", " + (isOffTrip
+                    ? String(localized: "Bus not following its route")
+                    : ETADisplay(arrival: arrival.expectedDepartureDate, now: .now).spoken)
         )
     }
 
@@ -188,11 +195,18 @@ struct StopView: View {
     }
 
     /// Re-renders so the countdown ticks between polls.
-    private func countdown(for arrival: Foli.Arrival) -> some View {
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            ETADisplay(arrival: arrival.expectedDepartureDate, now: context.date).text
+    @ViewBuilder
+    private func countdown(for arrival: Foli.Arrival, isOffTrip: Bool) -> some View {
+        if isOffTrip {
+            Label("Off route", systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote)
-                .monospacedDigit()
+                .foregroundStyle(.orange)
+        } else {
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                ETADisplay(arrival: arrival.expectedDepartureDate, now: context.date).text
+                    .font(.footnote)
+                    .monospacedDigit()
+            }
         }
     }
 
